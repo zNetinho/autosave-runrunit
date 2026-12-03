@@ -36,20 +36,25 @@ async function refreshActionIcon(): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message) => {
+  // Fire-and-forget: do not return `true` / call sendResponse.
+  // Persist runs on pagehide — async responses cause
+  // "The message port closed before a response was received".
   if (isPersistDraftMessage(message)) {
     void saveDraft(message.draft)
       .then(() => refreshActionIcon())
-      .then(() => sendResponse({ ok: true }))
-      .catch(() => sendResponse({ ok: false }));
-    return true;
+      .catch(() => {
+        /* ignore */
+      });
+    return false;
   }
   if (isRemoveDraftMessage(message)) {
     void removeDraft(message.taskId)
       .then(() => refreshActionIcon())
-      .then(() => sendResponse({ ok: true }))
-      .catch(() => sendResponse({ ok: false }));
-    return true;
+      .catch(() => {
+        /* ignore */
+      });
+    return false;
   }
   return false;
 });
