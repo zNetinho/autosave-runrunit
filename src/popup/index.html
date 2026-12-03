@@ -3,29 +3,78 @@
   <head>
     <meta charset="UTF-8" />
     <title>Autosave Runrun.it</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
     <link rel="stylesheet" href="./popup.css" />
   </head>
   <body>
     <main>
-      <h1>Autosave de comentário</h1>
-      <label class="row">
-        <input id="enabled" type="checkbox" checked />
-        Extensão ligada
-      </label>
-      <fieldset>
-        <legend>Guardar rascunho por</legend>
-        <div class="row">
-          <input id="amount" type="number" min="1" step="1" value="24" />
-          <select id="unit">
+      <header class="header">
+        <p class="brand">Runrun.it</p>
+        <h1>Autosave de comentário</h1>
+        <p class="lede">Rascunho local do comentário da task.</p>
+      </header>
+
+      <div class="controls">
+        <label class="switch" for="enabled">
+          <span class="switch__copy">
+            <span class="switch__title">Extensão ligada</span>
+            <span class="switch__hint">Pausa gravação e restauração</span>
+          </span>
+          <input id="enabled" type="checkbox" checked />
+          <span class="switch__track" aria-hidden="true"></span>
+        </label>
+        <button
+          id="clearDraft"
+          class="ghost"
+          type="button"
+          aria-label="Limpar rascunho salvo desta task"
+          title="Limpar rascunho"
+          disabled
+        >
+          Limpar
+        </button>
+      </div>
+
+      <section class="ttl" aria-labelledby="ttl-label">
+        <h2 id="ttl-label">Guardar rascunho por</h2>
+        <div class="ttl__row">
+          <input
+            id="amount"
+            type="number"
+            min="1"
+            step="1"
+            value="24"
+            aria-label="Quantidade de tempo"
+          />
+          <select id="unit" aria-label="Unidade de tempo">
             <option value="hour">Horas</option>
             <option value="day">Dias</option>
           </select>
         </div>
         <p class="hint" id="ttlHint"></p>
-      </fieldset>
-      <p class="status" id="status"></p>
-      <button id="save" type="button">Salvar</button>
-      <p id="savedMsg" hidden>Configuração salva.</p>
+      </section>
+
+      <div class="status-row">
+        <p class="status" id="status" role="status"></p>
+        <button
+          id="copyDraft"
+          class="ghost ghost--tiny"
+          type="button"
+          aria-label="Copiar texto do rascunho"
+          title="Copiar rascunho"
+          hidden
+        >
+          Copiar
+        </button>
+      </div>
+
+      <button id="save" type="button">Salvar configuração</button>
+      <p id="savedMsg" class="saved" hidden>Configuração salva.</p>
     </main>
     <script type="module" src="./popup.ts"></script>
   </body>
