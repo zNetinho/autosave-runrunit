@@ -1,10 +1,16 @@
 import {
   buildDraft,
   fieldHasConflict,
+  resolveFlushText,
+  resolveUnloadText,
   shouldDeleteOnPublish,
+  shouldFlushImmediately,
+  shouldRemoveDraftWhenEmpty,
   shouldRestore,
+  type Draft,
   type Settings,
 } from "../lib/draft";
+import type { PersistDraftMessage } from "../lib/messages";
 import {
   getDraft,
   getSettings,
@@ -25,7 +31,7 @@ import {
   type ComposerEl,
 } from "./composer";
 
-const DEBOUNCE_MS = 500;
+const DEBOUNCE_MS = 250;
 const LOCATION_POLL_MS = 400;
 
 let debounceTimer: number | null = null;
@@ -38,6 +44,7 @@ let sendControl: HTMLElement | null = null;
 let composerObserver: MutationObserver | null = null;
 let lastFlushedText = "";
 let restoredForTask: string | null = null;
+let suppressEmptyFlush = false;
 
 function cancelDebounce(): void {
   if (debounceTimer !== null) {
@@ -73,7 +80,31 @@ function currentComposer(): ComposerEl | null {
   return findComposer();
 }
 
-async function flush(taskId: string | null = lastTaskId): Promise<void> {
+function persistDraftViaWorker(draft: Draft): void {
+  const message: PersistDraftMessage = { type: "persist-draft", draft };
+  try {
+    void chrome.runtime.sendMessage(message);
+  } catch {
+    // Extension context may be reloading; fall through to local save.
+  }
+}
+
+function withSuppressedEmptyFlush(run: () => void): void {
+  suppressEmptyFlush = true;
+  try {
+    run();
+  } finally {
+    window.setTimeout(() => {
+      suppressEmptyFlush = false;
+    }, 0);
+  }
+}
+
+async function flush(
+  taskId: string | null = lastTaskId,
+  options: { allowRemoveOnEmpty?: boolean; viaWorker?: boolean } = {},
+): Promise<void> {
+  const allowRemoveOnEmpty = options.allowRemoveOnEmpty !== false;
   const current = settings ?? (await refreshSettings());
   if (!current.enabled) {
     await reportStatus(Boolean(currentComposer()), null, 0, "desligada");
@@ -85,20 +116,25 @@ async function flush(taskId: string | null = lastTaskId): Promise<void> {
   }
   const harvested = harvestTypedComment(currentComposer());
   const composer = harvested.el ?? currentComposer();
-  if (!composer && !keyBuffer.trim()) {
+  if (!composer && !keyBuffer.trim() && !lastFlushedText.trim()) {
     await reportStatus(false, null, 0, "sem-composer");
     return;
   }
   if (harvested.el) {
     observingComposer = harvested.el;
   }
-  const text = harvested.text.trim() ? harvested.text : keyBuffer;
+  const text = allowRemoveOnEmpty
+    ? resolveFlushText(harvested.text, keyBuffer, Boolean(composer))
+    : resolveUnloadText(harvested.text, keyBuffer, lastFlushedText);
   const built = buildDraft(taskId, text, current.ttlMs);
   if (built === "empty") {
-    if (lastFlushedText.length > 0) {
-      await removeDraft(taskId);
-      lastFlushedText = "";
+    if (!shouldRemoveDraftWhenEmpty(allowRemoveOnEmpty, lastFlushedText)) {
+      // First paint / unload / pre-restore empty must keep storage intact.
+      return;
     }
+    await removeDraft(taskId);
+    lastFlushedText = "";
+    keyBuffer = "";
     try {
       if (window.self === window.top) {
         await reportStatus(true, null, 0, "vazio");
@@ -113,11 +149,29 @@ async function flush(taskId: string | null = lastTaskId): Promise<void> {
     return;
   }
   lastFlushedText = built.text;
+  keyBuffer = built.text;
+  if (options.viaWorker) {
+    persistDraftViaWorker(built);
+    void reportStatus(true, built.updatedAt, built.text.length, "ok");
+    return;
+  }
   await saveDraft(built);
   await reportStatus(true, built.updatedAt, built.text.length, "ok");
 }
 
 function scheduleFlush(): void {
+  const composer = currentComposer();
+  const harvested = harvestTypedComment(composer);
+  const nextText = resolveFlushText(
+    harvested.text,
+    keyBuffer,
+    Boolean(harvested.el ?? composer),
+  );
+  if (shouldFlushImmediately(lastFlushedText, nextText)) {
+    cancelDebounce();
+    void flush();
+    return;
+  }
   cancelDebounce();
   debounceTimer = window.setTimeout(() => {
     debounceTimer = null;
@@ -144,14 +198,24 @@ async function restoreIfNeeded(taskId: string): Promise<void> {
   }
   const text = readComposer(composer);
   if (shouldRestore(draft, text)) {
-    writeComposer(composer, draft.text);
+    withSuppressedEmptyFlush(() => {
+      writeComposer(composer, draft.text);
+    });
+    lastFlushedText = draft.text;
+    keyBuffer = draft.text;
     hideConflictBanner();
   } else if (fieldHasConflict(draft, text)) {
     showConflictBanner(composer, () => {
-      writeComposer(composer, draft.text);
+      withSuppressedEmptyFlush(() => {
+        writeComposer(composer, draft.text);
+      });
+      lastFlushedText = draft.text;
+      keyBuffer = draft.text;
       hideConflictBanner();
     });
   } else {
+    lastFlushedText = draft.text;
+    keyBuffer = draft.text;
     hideConflictBanner();
   }
   await reportStatus(true, draft.updatedAt, draft.text.length, "restaurado");
@@ -168,15 +232,38 @@ async function maybeDeleteAfterPublish(): Promise<void> {
   }
   cancelDebounce();
   sendArmed = false;
+  lastFlushedText = "";
+  keyBuffer = "";
   await removeDraft(lastTaskId);
   hideConflictBanner();
 }
 
-function onComposerInput(): void {
+function onComposerInput(options: { allowEmptyFlush?: boolean } = {}): void {
   sendArmed = false;
   const current = settings;
   if (current && !current.enabled) {
     cancelDebounce();
+    return;
+  }
+  const allowEmptyFlush = options.allowEmptyFlush !== false;
+  const composer = currentComposer();
+  const domText = composer ? readComposer(composer) : "";
+  if (domText.trim()) {
+    keyBuffer = domText;
+  }
+  // keydown fires before the DOM updates — never treat that as "user cleared".
+  if (
+    allowEmptyFlush &&
+    !suppressEmptyFlush &&
+    composer &&
+    domText.trim().length === 0
+  ) {
+    if (!lastFlushedText.trim()) {
+      return;
+    }
+    keyBuffer = "";
+    cancelDebounce();
+    void flush();
     return;
   }
   scheduleFlush();
@@ -238,6 +325,7 @@ async function onTaskChange(nextId: string | null): Promise<void> {
   lastTaskId = nextId;
   restoredForTask = null;
   lastFlushedText = "";
+  keyBuffer = "";
   hideConflictBanner();
   sendArmed = false;
   bindComposer();
@@ -261,17 +349,17 @@ function onKeyBuffer(event: KeyboardEvent): void {
   }
   if (event.key === "Backspace") {
     keyBuffer = keyBuffer.slice(0, -1);
-    onComposerInput();
+    onComposerInput({ allowEmptyFlush: false });
     return;
   }
   if (event.key === "Enter") {
     keyBuffer += "\n";
-    onComposerInput();
+    onComposerInput({ allowEmptyFlush: false });
     return;
   }
   if (event.key.length === 1) {
     keyBuffer += event.key;
-    onComposerInput();
+    onComposerInput({ allowEmptyFlush: false });
   }
 }
 
@@ -314,16 +402,21 @@ function watchLocation(): void {
     true,
   );
   window.setInterval(() => {
-    if (!lastTaskId) {
+    if (!lastTaskId || suppressEmptyFlush) {
       return;
     }
     const harvested = harvestTypedComment(currentComposer());
-    const text = harvested.text.trim() ? harvested.text : keyBuffer;
+    const composer = harvested.el ?? currentComposer();
+    const text = resolveFlushText(
+      harvested.text,
+      keyBuffer,
+      Boolean(composer),
+    );
     if (text !== lastFlushedText) {
       if (harvested.el) {
         observingComposer = harvested.el;
       }
-      onComposerInput();
+      onComposerInput({ allowEmptyFlush: text.trim().length > 0 });
     }
   }, 700);
 }
@@ -339,10 +432,13 @@ chrome.storage.onChanged.addListener((changes, area) => {
   });
 });
 
-window.addEventListener("pagehide", () => {
+const handleUnloadPersist = (): void => {
   cancelDebounce();
-  void flush();
-});
+  void flush(lastTaskId, { allowRemoveOnEmpty: false, viaWorker: true });
+};
+
+window.addEventListener("pagehide", handleUnloadPersist);
+window.addEventListener("beforeunload", handleUnloadPersist);
 
 void refreshSettings().then(() => {
   bindComposer();
