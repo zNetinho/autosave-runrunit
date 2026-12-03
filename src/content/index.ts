@@ -45,6 +45,35 @@ let composerObserver: MutationObserver | null = null;
 let lastFlushedText = "";
 let restoredForTask: string | null = null;
 let suppressEmptyFlush = false;
+let locationPollId: number | null = null;
+let harvestPollId: number | null = null;
+let stopped = false;
+
+function isExtensionContextValid(): boolean {
+  try {
+    return Boolean(chrome?.runtime?.id);
+  } catch {
+    return false;
+  }
+}
+
+function stopRuntime(): void {
+  if (stopped) {
+    return;
+  }
+  stopped = true;
+  cancelDebounce();
+  if (locationPollId !== null) {
+    window.clearInterval(locationPollId);
+    locationPollId = null;
+  }
+  if (harvestPollId !== null) {
+    window.clearInterval(harvestPollId);
+    harvestPollId = null;
+  }
+  composerObserver?.disconnect();
+  composerObserver = null;
+}
 
 function cancelDebounce(): void {
   if (debounceTimer !== null) {
@@ -81,12 +110,26 @@ function currentComposer(): ComposerEl | null {
 }
 
 function persistDraftViaWorker(draft: Draft): void {
+  if (!isExtensionContextValid()) {
+    stopRuntime();
+    return;
+  }
   const message: PersistDraftMessage = { type: "persist-draft", draft };
   try {
-    void chrome.runtime.sendMessage(message);
+    // Callback acknowledges chrome.runtime.lastError so unload does not spam
+    // "message port closed before a response was received" in the console.
+    chrome.runtime.sendMessage(message, () => {
+      void chrome.runtime.lastError;
+    });
   } catch {
-    // Extension context may be reloading; fall through to local save.
+    stopRuntime();
   }
+  // Best-effort local write too — pagehide often kills async SW roundtrips.
+  void saveDraft(draft).catch(() => {
+    if (!isExtensionContextValid()) {
+      stopRuntime();
+    }
+  });
 }
 
 function withSuppressedEmptyFlush(run: () => void): void {
@@ -104,8 +147,18 @@ async function flush(
   taskId: string | null = lastTaskId,
   options: { allowRemoveOnEmpty?: boolean; viaWorker?: boolean } = {},
 ): Promise<void> {
+  if (stopped || !isExtensionContextValid()) {
+    stopRuntime();
+    return;
+  }
   const allowRemoveOnEmpty = options.allowRemoveOnEmpty !== false;
-  const current = settings ?? (await refreshSettings());
+  let current: Settings;
+  try {
+    current = settings ?? (await refreshSettings());
+  } catch {
+    stopRuntime();
+    return;
+  }
   if (!current.enabled) {
     await reportStatus(Boolean(currentComposer()), null, 0, "desligada");
     return;
@@ -364,7 +417,11 @@ function onKeyBuffer(event: KeyboardEvent): void {
 }
 
 function watchLocation(): void {
-  window.setInterval(() => {
+  locationPollId = window.setInterval(() => {
+    if (!isExtensionContextValid()) {
+      stopRuntime();
+      return;
+    }
     const nextId = currentTaskId();
     if (nextId !== lastTaskId) {
       void onTaskChange(nextId);
@@ -374,12 +431,19 @@ function watchLocation(): void {
   }, LOCATION_POLL_MS);
 
   const observer = new MutationObserver(() => {
+    if (stopped) {
+      return;
+    }
     if (!observingComposer) {
       bindComposer();
     }
   });
   observer.observe(document.documentElement, { childList: true, subtree: true });
   const onEdit = (event: Event) => {
+    if (stopped || !isExtensionContextValid()) {
+      stopRuntime();
+      return;
+    }
     const editor = editorFromEvent(event.target);
     if (!editor) {
       return;
@@ -394,6 +458,9 @@ function watchLocation(): void {
   document.addEventListener(
     "focusin",
     (event) => {
+      if (stopped) {
+        return;
+      }
       const editor = editorFromEvent(event.target);
       if (editor) {
         bindComposer(editor);
@@ -401,7 +468,11 @@ function watchLocation(): void {
     },
     true,
   );
-  window.setInterval(() => {
+  harvestPollId = window.setInterval(() => {
+    if (!isExtensionContextValid()) {
+      stopRuntime();
+      return;
+    }
     if (!lastTaskId || suppressEmptyFlush) {
       return;
     }
@@ -421,18 +492,29 @@ function watchLocation(): void {
   }, 700);
 }
 
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area !== "local" || !changes.settings) {
-    return;
-  }
-  void refreshSettings().then((next) => {
-    if (!next.enabled) {
-      cancelDebounce();
+try {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (stopped || area !== "local" || !changes.settings) {
+      return;
     }
+    void refreshSettings()
+      .then((next) => {
+        if (!next.enabled) {
+          cancelDebounce();
+        }
+      })
+      .catch(() => {
+        stopRuntime();
+      });
   });
-});
+} catch {
+  stopRuntime();
+}
 
 const handleUnloadPersist = (): void => {
+  if (stopped || !isExtensionContextValid()) {
+    return;
+  }
   cancelDebounce();
   void flush(lastTaskId, { allowRemoveOnEmpty: false, viaWorker: true });
 };
@@ -440,7 +522,14 @@ const handleUnloadPersist = (): void => {
 window.addEventListener("pagehide", handleUnloadPersist);
 window.addEventListener("beforeunload", handleUnloadPersist);
 
-void refreshSettings().then(() => {
-  bindComposer();
-  watchLocation();
-});
+void refreshSettings()
+  .then(() => {
+    if (stopped || !isExtensionContextValid()) {
+      return;
+    }
+    bindComposer();
+    watchLocation();
+  })
+  .catch(() => {
+    stopRuntime();
+  });
