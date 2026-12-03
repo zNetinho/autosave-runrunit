@@ -13,6 +13,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         popup: resolve(root, "src/popup/index.html"),
+        background: resolve(root, "src/background.ts"),
       },
       output: {
         entryFileNames: "[name].js",
@@ -31,10 +32,14 @@ export default defineConfig({
           readFileSync(resolve(root, "manifest.json"), "utf8"),
         ) as {
           action: { default_popup: string };
+          background?: { service_worker: string; type?: string };
           content_scripts: Array<{ js: string[] }>;
         };
         manifest.action.default_popup = "src/popup/index.html";
         manifest.content_scripts[0].js = ["content.js"];
+        if (manifest.background) {
+          manifest.background.service_worker = "background.js";
+        }
         writeFileSync(
           resolve(dist, "manifest.json"),
           `${JSON.stringify(manifest, null, 2)}\n`,
