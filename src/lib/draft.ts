@@ -77,6 +77,60 @@ export function shouldDeleteOnPublish(
   return sendWasTriggered && composerEmpty;
 }
 
+/**
+ * Prefer live DOM text when the composer is readable.
+ * If the DOM is still empty (keydown before paint), keep keyBuffer as interim.
+ * Callers must clear keyBuffer before flush when the field was intentionally wiped.
+ */
+export function resolveFlushText(
+  harvestedText: string,
+  keyBuffer: string,
+  composerReadable: boolean,
+): string {
+  if (!composerReadable) {
+    return harvestedText.trim() ? harvestedText : keyBuffer;
+  }
+  if (harvestedText.trim().length > 0) {
+    return harvestedText;
+  }
+  return keyBuffer;
+}
+
+/**
+ * On unload/hard refresh the composer often reads empty while tearing down.
+ * Prefer live text, then the last successfully flushed snapshot — never invent "".
+ */
+export function resolveUnloadText(
+  harvestedText: string,
+  keyBuffer: string,
+  lastFlushedText: string,
+): string {
+  const live = harvestedText.trim() ? harvestedText : keyBuffer;
+  if (live.trim()) {
+    return live;
+  }
+  return lastFlushedText;
+}
+
+/**
+ * Empty composer on first paint must NOT wipe storage (restore race).
+ * Only delete after this session already had a non-empty snapshot.
+ */
+export function shouldRemoveDraftWhenEmpty(
+  allowRemoveOnEmpty: boolean,
+  lastFlushedText: string,
+): boolean {
+  return allowRemoveOnEmpty && lastFlushedText.trim().length > 0;
+}
+
+/** First keystrokes should persist immediately; later edits can debounce. */
+export function shouldFlushImmediately(
+  lastFlushedText: string,
+  nextText: string,
+): boolean {
+  return lastFlushedText.trim().length === 0 && nextText.trim().length > 0;
+}
+
 export function buildDraft(
   taskId: string,
   text: string,
