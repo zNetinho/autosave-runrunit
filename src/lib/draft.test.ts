@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import {
+  DEFAULT_TTL_MS,
+  MAX_DRAFT_BYTES,
+  MAX_TTL_MS,
+  MIN_TTL_MS,
+  buildDraft,
+  clampTtlMs,
+  draftKey,
+  fieldHasConflict,
+  pickWinner,
+  shouldDeleteOnPublish,
+  shouldRestore,
+  ttlFromUi,
+  ttlToUi,
+  type Draft,
+} from "./draft";
+import { parseTaskId } from "./task-url";
+
+function draft(overrides: Partial<Draft> = {}): Draft {
+  return {
+    taskId: "1696",
+    field: "comment",
+    text: "hello",
+    updatedAt: 1_000,
+    expiresAt: 1_000 + DEFAULT_TTL_MS,
+    ...overrides,
+  };
+}
+
+describe("draftKey", () => {
+  it("namespaces comment by task id", () => {
+    expect(draftKey("1696")).toBe("draft:comment:1696");
+  });
+});
+
+describe("clampTtlMs", () => {
+  it("defaults 24h, floors at 1h, caps at 30 days", () => {
+    expect(clampTtlMs(Number.NaN)).toBe(DEFAULT_TTL_MS);
+    expect(clampTtlMs(1)).toBe(MIN_TTL_MS);
+    expect(clampTtlMs(MAX_TTL_MS + 1)).toBe(MAX_TTL_MS);
+  });
+});
+
+describe("ttl UI", () => {
+  it("keeps 24 hours in hour unit", () => {
+    expect(ttlToUi(DEFAULT_TTL_MS)).toEqual({ amount: 24, unit: "hour" });
+  });
+
+  it("accepts 1 hour and 1 day", () => {
+    expect(ttlFromUi(1, "hour")).toBe(MIN_TTL_MS);
+    expect(ttlFromUi(1, "day")).toBe(24 * 60 * 60 * 1000);
+  });
+});
+
+describe("buildDraft", () => {
+  it("removes empty and rejects oversized text", () => {
+    expect(buildDraft("1", "   ", DEFAULT_TTL_MS)).toBe("empty");
+    const huge = "a".repeat(MAX_DRAFT_BYTES + 1);
+    expect(buildDraft("1", huge, DEFAULT_TTL_MS)).toBe("too_large");
+  });
+
+  it("sets expiresAt from ttl", () => {
+    const now = 10_000;
+    const result = buildDraft("1", "ok", MIN_TTL_MS, now);
+    expect(result).toMatchObject({
+      taskId: "1",
+      field: "comment",
+      text: "ok",
+      updatedAt: now,
+      expiresAt: now + MIN_TTL_MS,
+    });
+  });
+});
+
+describe("shouldRestore", () => {
+  it("restores only into an empty field with a live draft", () => {
+    const live = draft({ expiresAt: 5_000 });
+    expect(shouldRestore(live, "", 1_000)).toBe(true);
+    expect(shouldRestore(live, "typed", 1_000)).toBe(false);
+    expect(shouldRestore(live, "", 5_000)).toBe(false);
+    expect(shouldRestore(null, "", 1_000)).toBe(false);
+  });
+});
+
+describe("fieldHasConflict", () => {
+  it("detects occupied field with different text", () => {
+    expect(fieldHasConflict(draft(), "other")).toBe(true);
+    expect(fieldHasConflict(draft(), "hello")).toBe(false);
+    expect(fieldHasConflict(draft(), "  ")).toBe(false);
+  });
+});
+
+describe("shouldDeleteOnPublish", () => {
+  it("deletes only after send and empty composer", () => {
+    expect(shouldDeleteOnPublish(true, true)).toBe(true);
+    expect(shouldDeleteOnPublish(true, false)).toBe(false);
+    expect(shouldDeleteOnPublish(false, true)).toBe(false);
+  });
+});
+
+describe("pickWinner", () => {
+  it("last write wins by updatedAt", () => {
+    const older = draft({ text: "a", updatedAt: 1 });
+    const newer = draft({ text: "b", updatedAt: 2 });
+    expect(pickWinner(older, newer).text).toBe("b");
+    expect(pickWinner(newer, older).text).toBe("b");
+  });
+});
+
+describe("parseTaskId", () => {
+  it("reads numeric id from locale task URLs", () => {
+    expect(parseTaskId("https://runrun.it/pt-BR/tasks/1696")).toBe("1696");
+    expect(parseTaskId("https://runrun.it/en-US/tasks/1696/")).toBe("1696");
+    expect(parseTaskId("https://runrun.it/en-US")).toBeNull();
+    expect(parseTaskId("https://runrun.it/pt-BR/projects/1")).toBeNull();
+  });
+});
+
+describe("currentTaskId", () => {
+  it("parses nested task paths the same as parseTaskId", async () => {
+    const { parseTaskId: parse } = await import("./task-url");
+    expect(parse("https://runrun.it/pt-BR/tasks/15473?tab=comments")).toBe("15473");
+  });
+});

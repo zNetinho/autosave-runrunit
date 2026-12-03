@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Task 1696 — mock</title>
+    <style>
+      body {
+        font: 14px/1.4 system-ui, sans-serif;
+        max-width: 640px;
+        margin: 24px auto;
+        color: #1c2430;
+      }
+      .comments {
+        border: 1px solid #d5dde8;
+        border-radius: 8px;
+        padding: 16px;
+      }
+      textarea {
+        width: 100%;
+        min-height: 80px;
+        font: inherit;
+        box-sizing: border-box;
+      }
+      button {
+        margin-top: 8px;
+        padding: 8px 12px;
+      }
+      #rr-autosave-draft-banner {
+        margin: 8px 0;
+        padding: 8px 10px;
+        border: 1px solid #c5d0e0;
+        border-radius: 6px;
+        background: #f7f9fc;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      #rr-autosave-draft-banner[hidden],
+      .published[hidden] {
+        display: none;
+      }
+      .published {
+        background: #eef8f1;
+        padding: 10px;
+        border-radius: 6px;
+        margin-bottom: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Task 1696</h1>
+    <section class="comments" data-testid="new-comment">
+      <div class="published" id="published" hidden>
+        Comentário publicado: checklist do autosave.
+      </div>
+      <div id="rr-autosave-draft-banner" hidden>
+        Há um rascunho salvo para esta task.
+        <button type="button" id="restore">Restaurar rascunho</button>
+      </div>
+      <textarea data-testid="task-comment-composer" placeholder="Escreva um comentário">Rascunho recuperado após o refresh.</textarea>
+      <button type="submit" id="send">Comentar</button>
+    </section>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const mode = params.get("mode") || "restored";
+      const composer = document.querySelector("[data-testid='task-comment-composer']");
+      const banner = document.getElementById("rr-autosave-draft-banner");
+      const published = document.getElementById("published");
+      if (mode === "conflict") {
+        composer.value = "Texto que já estava no campo.";
+        banner.hidden = false;
+      }
+      if (mode === "published") {
+        composer.value = "";
+        published.hidden = false;
+      }
+      document.getElementById("restore").onclick = () => {
+        composer.value = "Rascunho recuperado após o refresh.";
+        banner.hidden = true;
+      };
+      document.getElementById("send").onclick = () => {
+        published.textContent = "Comentário publicado: " + composer.value;
+        published.hidden = false;
+        composer.value = "";
+      };
+    </script>
+  </body>
+</html>

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Autosave Runrun.it</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Autosave de comentário</h1>
+      <label class="row">
+        <input id="enabled" type="checkbox" checked />
+        Extensão ligada
+      </label>
+      <fieldset>
+        <legend>Guardar rascunho por</legend>
+        <div class="row">
+          <input id="amount" type="number" min="1" step="1" value="24" />
+          <select id="unit">
+            <option value="hour">Horas</option>
+            <option value="day">Dias</option>
+          </select>
+        </div>
+        <p class="hint" id="ttlHint"></p>
+      </fieldset>
+      <p class="status" id="status"></p>
+      <button id="save" type="button">Salvar</button>
+      <p id="savedMsg" hidden>Configuração salva.</p>
+    </main>
+    <script type="module" src="./popup.ts"></script>
+  </body>
+</html>
