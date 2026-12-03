@@ -9,7 +9,11 @@ import {
   draftKey,
   fieldHasConflict,
   pickWinner,
+  resolveFlushText,
+  resolveUnloadText,
   shouldDeleteOnPublish,
+  shouldFlushImmediately,
+  shouldRemoveDraftWhenEmpty,
   shouldRestore,
   ttlFromUi,
   ttlToUi,
@@ -96,6 +100,42 @@ describe("shouldDeleteOnPublish", () => {
     expect(shouldDeleteOnPublish(true, true)).toBe(true);
     expect(shouldDeleteOnPublish(true, false)).toBe(false);
     expect(shouldDeleteOnPublish(false, true)).toBe(false);
+  });
+});
+
+describe("resolveFlushText", () => {
+  it("prefers DOM text, then interim keyBuffer while DOM is still empty", () => {
+    expect(resolveFlushText("live", "stale buffer", true)).toBe("live");
+    expect(resolveFlushText("", "typed ahead", true)).toBe("typed ahead");
+    expect(resolveFlushText("", "", true)).toBe("");
+  });
+
+  it("falls back to keyBuffer without a readable composer", () => {
+    expect(resolveFlushText("", "typed offline", false)).toBe("typed offline");
+    expect(resolveFlushText("from dom", "typed offline", false)).toBe("from dom");
+  });
+});
+
+describe("resolveUnloadText", () => {
+  it("keeps last flushed text when unload tears down an empty composer", () => {
+    expect(resolveUnloadText("", "", "saved draft")).toBe("saved draft");
+    expect(resolveUnloadText("", "buffer", "saved draft")).toBe("buffer");
+    expect(resolveUnloadText("live", "buffer", "saved draft")).toBe("live");
+  });
+});
+
+describe("shouldRemoveDraftWhenEmpty", () => {
+  it("blocks delete on first paint so restore is not raced", () => {
+    expect(shouldRemoveDraftWhenEmpty(true, "")).toBe(false);
+    expect(shouldRemoveDraftWhenEmpty(true, "had text")).toBe(true);
+    expect(shouldRemoveDraftWhenEmpty(false, "had text")).toBe(false);
+  });
+});
+
+describe("shouldFlushImmediately", () => {
+  it("flushes the first non-empty snapshot without waiting debounce", () => {
+    expect(shouldFlushImmediately("", "hi")).toBe(true);
+    expect(shouldFlushImmediately("hi", "hi!")).toBe(false);
   });
 });
 
