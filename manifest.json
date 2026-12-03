@@ -5,7 +5,22 @@
   "version": "0.1.0",
   "action": {
     "default_popup": "src/popup/index.html",
-    "default_title": "Autosave Runrun.it"
+    "default_title": "Autosave Runrun.it",
+    "default_icon": {
+      "16": "icons/icon-idle-16.png",
+      "32": "icons/icon-idle-32.png",
+      "48": "icons/icon-idle-48.png",
+      "128": "icons/icon-idle-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
   },
   "permissions": ["storage"],
   "host_permissions": ["https://runrun.it/*"],
