@@ -135,19 +135,25 @@ export function harvestTypedComment(preferred?: ComposerEl | null): {
   el: ComposerEl | null;
   text: string;
 } {
+  // Bound composer wins even when empty — otherwise an empty comment field
+  // falls through to description/other textboxes and re-saves stale content.
+  if (preferred?.isConnected) {
+    return { el: preferred, text: readComposer(preferred) };
+  }
   const candidates = queryCandidates();
   const hinted = candidates.filter(
     (el) => COMMENT_HINT.test(hintText(el)) || Boolean(findSendControl(el)),
   );
-  for (const pool of [[preferred], hinted, candidates]) {
+  for (const pool of [hinted, candidates]) {
     const best = bestOf(pool);
     if (best.text.trim()) {
       return best;
     }
   }
+  const fallback = findComposer();
   return {
-    el: preferred ?? findComposer(),
-    text: preferred ? readComposer(preferred) : "",
+    el: fallback,
+    text: fallback ? readComposer(fallback) : "",
   };
 }
 
