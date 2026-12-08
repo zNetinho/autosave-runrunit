@@ -11,10 +11,13 @@ import {
   pickWinner,
   resolveFlushText,
   resolveUnloadText,
+  shouldClearDraftOnTaskLeave,
   shouldDeleteOnPublish,
   shouldFlushImmediately,
   shouldRemoveDraftWhenEmpty,
   shouldRestore,
+  shouldSkipFlushWhileSendPending,
+  shouldTreatEmptyAsPublishClear,
   ttlFromUi,
   ttlToUi,
   type Draft,
@@ -100,6 +103,29 @@ describe("shouldDeleteOnPublish", () => {
     expect(shouldDeleteOnPublish(true, true)).toBe(true);
     expect(shouldDeleteOnPublish(true, false)).toBe(false);
     expect(shouldDeleteOnPublish(false, true)).toBe(false);
+  });
+});
+
+describe("shouldTreatEmptyAsPublishClear", () => {
+  it("forces empty flush when send is armed and composer cleared", () => {
+    expect(shouldTreatEmptyAsPublishClear(true, true)).toBe(true);
+    expect(shouldTreatEmptyAsPublishClear(true, false)).toBe(false);
+    expect(shouldTreatEmptyAsPublishClear(false, true)).toBe(false);
+  });
+});
+
+describe("shouldSkipFlushWhileSendPending", () => {
+  it("blocks re-save from keyBuffer while send is pending and text remains", () => {
+    expect(shouldSkipFlushWhileSendPending(true, false)).toBe(true);
+    expect(shouldSkipFlushWhileSendPending(true, true)).toBe(false);
+    expect(shouldSkipFlushWhileSendPending(false, false)).toBe(false);
+  });
+});
+
+describe("shouldClearDraftOnTaskLeave", () => {
+  it("drops draft on task change if send was armed", () => {
+    expect(shouldClearDraftOnTaskLeave(true)).toBe(true);
+    expect(shouldClearDraftOnTaskLeave(false)).toBe(false);
   });
 });
 

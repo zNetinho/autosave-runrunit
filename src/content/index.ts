@@ -3,10 +3,13 @@ import {
   fieldHasConflict,
   resolveFlushText,
   resolveUnloadText,
+  shouldClearDraftOnTaskLeave,
   shouldDeleteOnPublish,
   shouldFlushImmediately,
   shouldRemoveDraftWhenEmpty,
   shouldRestore,
+  shouldSkipFlushWhileSendPending,
+  shouldTreatEmptyAsPublishClear,
   type Draft,
   type Settings,
 } from "../lib/draft";
@@ -25,6 +28,7 @@ import {
   findSendControl,
   harvestTypedComment,
   hideConflictBanner,
+  isUsableCommentComposer,
   readComposer,
   showConflictBanner,
   writeComposer,
@@ -103,8 +107,11 @@ async function reportStatus(
 }
 
 function currentComposer(): ComposerEl | null {
-  if (observingComposer?.isConnected) {
+  if (isUsableCommentComposer(observingComposer)) {
     return observingComposer;
+  }
+  if (observingComposer) {
+    observingComposer = null;
   }
   return findComposer();
 }
@@ -275,11 +282,11 @@ async function restoreIfNeeded(taskId: string): Promise<void> {
 }
 
 async function maybeDeleteAfterPublish(): Promise<void> {
-  const composer = findComposer();
-  if (!composer || !lastTaskId) {
+  if (!sendArmed || !lastTaskId) {
     return;
   }
-  const empty = readComposer(composer).trim().length === 0;
+  const composer = findComposer();
+  const empty = !composer || readComposer(composer).trim().length === 0;
   if (!shouldDeleteOnPublish(sendArmed, empty)) {
     return;
   }
@@ -292,15 +299,31 @@ async function maybeDeleteAfterPublish(): Promise<void> {
 }
 
 function onComposerInput(options: { allowEmptyFlush?: boolean } = {}): void {
-  sendArmed = false;
   const current = settings;
   if (current && !current.enabled) {
     cancelDebounce();
     return;
   }
-  const allowEmptyFlush = options.allowEmptyFlush !== false;
   const composer = currentComposer();
   const domText = composer ? readComposer(composer) : "";
+  const composerEmpty = domText.trim().length === 0;
+
+  if (shouldSkipFlushWhileSendPending(sendArmed, composerEmpty)) {
+    // Clicked send but SPA still shows text — do not disarm or re-save yet.
+    return;
+  }
+
+  if (shouldTreatEmptyAsPublishClear(sendArmed, composerEmpty)) {
+    keyBuffer = "";
+    lastFlushedText = "";
+    cancelDebounce();
+    void maybeDeleteAfterPublish();
+    return;
+  }
+
+  // Only disarm after publish settled; fresh typing means a new draft session.
+  sendArmed = false;
+  const allowEmptyFlush = options.allowEmptyFlush !== false;
   if (domText.trim()) {
     keyBuffer = domText;
   }
@@ -309,7 +332,7 @@ function onComposerInput(options: { allowEmptyFlush?: boolean } = {}): void {
     allowEmptyFlush &&
     !suppressEmptyFlush &&
     composer &&
-    domText.trim().length === 0
+    composerEmpty
   ) {
     if (!lastFlushedText.trim()) {
       return;
@@ -364,16 +387,33 @@ function bindComposer(preferred?: ComposerEl | null): void {
 
 function onSendClick(): void {
   sendArmed = true;
+  cancelDebounce();
+  // SPA may clear the composer late — retry instead of a single 300ms check.
+  for (const delay of [200, 500, 1000, 1800]) {
+    window.setTimeout(() => {
+      void maybeDeleteAfterPublish();
+    }, delay);
+  }
+  // If text never cleared, treat as failed send and resume normal autosave.
   window.setTimeout(() => {
-    void maybeDeleteAfterPublish();
-  }, 300);
+    if (sendArmed) {
+      sendArmed = false;
+    }
+  }, 2500);
 }
 
 async function onTaskChange(nextId: string | null): Promise<void> {
   cancelDebounce();
   const previous = lastTaskId;
+  const leaveAfterSend = shouldClearDraftOnTaskLeave(sendArmed);
   if (previous && previous !== nextId) {
-    await flush(previous);
+    if (leaveAfterSend) {
+      lastFlushedText = "";
+      keyBuffer = "";
+      await removeDraft(previous);
+    } else {
+      await flush(previous);
+    }
   }
   lastTaskId = nextId;
   restoredForTask = null;
@@ -385,6 +425,14 @@ async function onTaskChange(nextId: string | null): Promise<void> {
 }
 
 function onKeyBuffer(event: KeyboardEvent): void {
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    const editor =
+      editorFromEvent(event.target) ?? editorFromEvent(document.activeElement);
+    if (editor || observingComposer) {
+      onSendClick();
+    }
+    return;
+  }
   if (event.ctrlKey || event.metaKey || event.altKey) {
     return;
   }
@@ -478,8 +526,22 @@ function watchLocation(): void {
     }
     const harvested = harvestTypedComment(currentComposer());
     const composer = harvested.el ?? currentComposer();
+    const liveText = harvested.text;
+    const composerEmpty = liveText.trim().length === 0;
+
+    if (shouldTreatEmptyAsPublishClear(sendArmed, composerEmpty)) {
+      if (harvested.el) {
+        observingComposer = harvested.el;
+      }
+      void maybeDeleteAfterPublish();
+      return;
+    }
+    if (shouldSkipFlushWhileSendPending(sendArmed, composerEmpty)) {
+      return;
+    }
+
     const text = resolveFlushText(
-      harvested.text,
+      liveText,
       keyBuffer,
       Boolean(composer),
     );

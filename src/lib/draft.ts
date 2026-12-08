@@ -78,6 +78,32 @@ export function shouldDeleteOnPublish(
 }
 
 /**
+ * Harvest/keydown may call flush with allowEmptyFlush=false while the DOM is
+ * already empty after publish. Keep treating that as a publish clear.
+ */
+export function shouldTreatEmptyAsPublishClear(
+  sendArmed: boolean,
+  composerEmpty: boolean,
+): boolean {
+  return sendArmed && composerEmpty;
+}
+
+/**
+ * Between click and composer clear, skip flushes that would re-persist keyBuffer.
+ */
+export function shouldSkipFlushWhileSendPending(
+  sendArmed: boolean,
+  composerEmpty: boolean,
+): boolean {
+  return sendArmed && !composerEmpty;
+}
+
+/** Leaving the task right after send must drop the draft, not flush it back. */
+export function shouldClearDraftOnTaskLeave(sendArmed: boolean): boolean {
+  return sendArmed;
+}
+
+/**
  * Prefer live DOM text when the composer is readable.
  * If the DOM is still empty (keydown before paint), keep keyBuffer as interim.
  * Callers must clear keyBuffer before flush when the field was intentionally wiped.
