@@ -13,7 +13,7 @@ const COMMENT_LOOSE_HINT = /coment|comment|mensagem/i;
  * Real description placeholder on Runrun.it: "Digite aqui os detalhes da tarefa".
  */
 const EXCLUDED_FIELD_HINT =
-  /branch|gtm|custom[_\s-]?field|link da branch|descri[cç][aã]o|description|detalhes da tarefa|details of the task|edi[cç][aã]o com ia|\bt[ií]tulo\b|\btitle\b|estimativ|estimate|prazo|due date|desired date|assignee|respons[aá]vel|\btags?\b|checklist|anexo|attach|follower|seguidor|^adicionar$/i;
+  /branch|gtm|custom[_\s-]?field|link da branch|descri[cç][aã]o|description|detalhes da tarefa|details of the task|edi[cç][aã]o com ia|\bt[ií]tulo\b|\btitle\b|estimativ|estimate|prazo|due date|desired date|assignee|respons[aá]vel|\btags?\b|checklist|anexo|attach|follower|seguidor|\badicionar\b/i;
 
 export function isCommentHint(hint: string): boolean {
   return COMMENT_HINT.test(hint) || COMMENT_LOOSE_HINT.test(hint);
@@ -81,6 +81,16 @@ export function shouldBindAsCommentComposer(args: {
     return false;
   }
   return isCommentComposerHint(args.hint) || args.hasSendControl;
+}
+
+/**
+ * Keydown buffering must only run inside a validated comment composer.
+ * Otherwise typing in Branch/GTM pollutes keyBuffer and gets flushed as a comment draft.
+ */
+export function shouldBufferKeystrokesForComposer(
+  isValidatedCommentComposer: boolean,
+): boolean {
+  return isValidatedCommentComposer;
 }
 
 /**
