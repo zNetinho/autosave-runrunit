@@ -6,6 +6,7 @@ import {
   isExcludedFieldHint,
   isLikelyMetadataInput,
   shouldBindAsCommentComposer,
+  shouldBufferKeystrokesForComposer,
   shouldHarvestUnhintedFields,
 } from "./composer-field";
 
@@ -22,11 +23,23 @@ describe("isExcludedFieldHint", () => {
     expect(isExcludedFieldHint("Digite aqui os detalhes da tarefa")).toBe(true);
   });
 
+  it("rejects Branch/GTM field-value hints including Adicionar placeholder", () => {
+    expect(isExcludedFieldHint("Adicionar Link da branch ou GTM")).toBe(true);
+    expect(isExcludedFieldHint("Adicionar :r1kh:")).toBe(true);
+  });
+
   it("keeps real comment placeholders", () => {
     expect(isExcludedFieldHint("Escreva um comentário")).toBe(false);
     expect(isExcludedFieldHint("Digite uma mensagem...")).toBe(false);
     expect(isExcludedFieldHint("Write a comment")).toBe(false);
     expect(isExcludedFieldHint("")).toBe(false);
+  });
+});
+
+describe("shouldBufferKeystrokesForComposer", () => {
+  it("buffers only when the focused editor is a validated comment composer", () => {
+    expect(shouldBufferKeystrokesForComposer(true)).toBe(true);
+    expect(shouldBufferKeystrokesForComposer(false)).toBe(false);
   });
 });
 
@@ -99,6 +112,16 @@ describe("shouldBindAsCommentComposer", () => {
         hint: "Digite aqui os detalhes da tarefa",
         tagName: "DIV",
         hasSendControl: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("blocks Link da branch ou GTM textarea even with nearby send noise", () => {
+    expect(
+      shouldBindAsCommentComposer({
+        hint: "Adicionar Link da branch ou GTM",
+        tagName: "TEXTAREA",
+        hasSendControl: true,
       }),
     ).toBe(false);
   });
