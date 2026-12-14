@@ -5,6 +5,7 @@ import {
   shouldBindAsCommentComposer,
   shouldHarvestUnhintedFields,
 } from "../lib/composer-field";
+import { plainTextFromEditable } from "../lib/composer-text";
 
 const COMPOSER_SELECTORS = [
   '[data-testid="task-comment-composer"]',
@@ -49,11 +50,17 @@ function isReplyContext(el: Element): boolean {
 }
 
 function isCustomFieldContext(el: Element): boolean {
-  return Boolean(
+  if (
     el.closest(
-      '[data-testid*="custom-field" i], [data-testid*="custom_field" i], [class*="custom-field" i], [class*="customField" i], [class*="custom_field" i], [id*="custom_field" i], [id*="custom-field" i]',
-    ),
-  );
+      '[data-testid="field-value"], [data-testid*="custom-field" i], [data-testid*="custom_field" i], [class*="custom-field" i], [class*="customField" i], [class*="custom_field" i], [id*="custom_field" i], [id*="custom-field" i]',
+    )
+  ) {
+    return true;
+  }
+  // Runrun.it sidebar fields use <dl><dt>Label</dt><dd>…input…</dd></dl>
+  const dd = el.closest("dd");
+  const dt = dd?.previousElementSibling;
+  return Boolean(dt && dt.tagName === "DT");
 }
 
 function quillThemeClass(el: Element): string | null {
@@ -126,6 +133,12 @@ function associatedLabelText(el: Element): string {
       /label/i.test(prev.getAttribute("data-testid") ?? ""))
   ) {
     parts.push(prev.textContent ?? "");
+  }
+  // Sidebar custom fields: <dt>Link da branch ou GTM</dt><dd>…textarea…</dd>
+  const dd = el.closest("dd");
+  const dt = dd?.previousElementSibling;
+  if (dt?.tagName === "DT" && dt.textContent) {
+    parts.push(dt.textContent);
   }
   return parts.join(" ");
 }
@@ -342,11 +355,10 @@ export function readComposer(el: ComposerEl): string {
   const target = deepestEditable(el);
   let text = "";
   if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {
-    text = target.value;
+    text = target.value.replace(/\u00a0/g, " ").replace(/\r\n/g, "\n").replace(/\r/g, "");
   } else {
-    text = target.innerText || target.textContent || "";
+    text = plainTextFromEditable(target);
   }
-  text = text.replace(/\u00a0/g, " ").replace(/\r/g, "");
   const placeholder = hintText(el) || hintText(target);
   if (placeholder && text.trim() === placeholder.trim()) {
     return "";
