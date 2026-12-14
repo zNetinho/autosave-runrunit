@@ -1,3 +1,4 @@
+import { shouldBufferKeystrokesForComposer } from "../lib/composer-field";
 import {
   buildDraft,
   fieldHasConflict,
@@ -428,7 +429,8 @@ function onKeyBuffer(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
     const editor =
       editorFromEvent(event.target) ?? editorFromEvent(document.activeElement);
-    if (editor || observingComposer) {
+    // Never arm send from Branch/GTM or other sidebar fields.
+    if (shouldBufferKeystrokesForComposer(Boolean(editor))) {
       onSendClick();
     }
     return;
@@ -437,16 +439,10 @@ function onKeyBuffer(event: KeyboardEvent): void {
     return;
   }
   const editor = editorFromEvent(event.target) ?? editorFromEvent(document.activeElement);
-  if (!editor && document.activeElement !== document.body) {
-    const active = document.activeElement;
-    if (
-      !(active instanceof HTMLElement) ||
-      (!active.isContentEditable &&
-        !(active instanceof HTMLTextAreaElement) &&
-        !(active instanceof HTMLInputElement))
-    ) {
-      return;
-    }
+  // Critical: do NOT buffer keystrokes from non-comment fields.
+  // Typing in "Link da branch ou GTM" used to fill keyBuffer and flush as a comment draft.
+  if (!shouldBufferKeystrokesForComposer(Boolean(editor))) {
+    return;
   }
   if (event.key === "Backspace") {
     keyBuffer = keyBuffer.slice(0, -1);
@@ -463,7 +459,6 @@ function onKeyBuffer(event: KeyboardEvent): void {
     onComposerInput({ allowEmptyFlush: false });
   }
 }
-
 function watchLocation(): void {
   locationPollId = window.setInterval(() => {
     if (!isExtensionContextValid()) {
